@@ -10,8 +10,8 @@
 #SBATCH --time=02:00:00
 #SBATCH --array=0-14%9
 #SBATCH --exclude=node10
-#SBATCH --output=%x_%A_%a.out
-#SBATCH --error=%x_%A_%a.err
+#SBATCH --output=cluster/slurm_logs/%x_%A_%a.out
+#SBATCH --error=cluster/slurm_logs/%x_%A_%a.err
 
 set -euo pipefail
 
@@ -67,14 +67,22 @@ fi
 
 nvidia-smi
 
-"$PYTHON" "$PROJECT_DIR/cluster/detect_trace_worker.py" \
-  --model "$LOCAL_MODEL_DIR" \
-  --manifest "$RUN_DIR/detection_manifest.jsonl" \
-  --output-dir "$RUN_DIR/parts" \
-  --task-id "$SLURM_ARRAY_TASK_ID" \
-  --num-tasks "$SLURM_ARRAY_TASK_COUNT" \
-  --max-model-len 4096 \
-  --max-tokens 150 \
-  --temperature 0.0 \
-  --batch-size 8 \
+WORKER_ARGS=(
+  "$PROJECT_DIR/cluster/detect_trace_worker.py"
+  --model "$LOCAL_MODEL_DIR"
+  --manifest "$RUN_DIR/detection_manifest.jsonl"
+  --output-dir "$RUN_DIR/parts"
+  --task-id "$SLURM_ARRAY_TASK_ID"
+  --num-tasks "$SLURM_ARRAY_TASK_COUNT"
+  --max-model-len 4096
+  --max-tokens 150
+  --temperature 0.0
+  --batch-size 8
   --gpu-memory-utilization 0.85
+)
+
+if [ -n "${DETECTION_MAX_RECORDS:-}" ]; then
+  WORKER_ARGS+=(--max-records "$DETECTION_MAX_RECORDS")
+fi
+
+"$PYTHON" "${WORKER_ARGS[@]}"

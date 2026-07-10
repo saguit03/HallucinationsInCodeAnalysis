@@ -176,6 +176,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--temperature", type=float, default=0.0)
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument("--gpu-memory-utilization", type=float, default=0.85)
+    parser.add_argument(
+        "--max-records",
+        type=int,
+        default=0,
+        help="Optional maximum number of selected records to process. Useful for smoke tests.",
+    )
     return parser.parse_args()
 
 
@@ -188,6 +194,8 @@ def main() -> None:
 
     records = load_jsonl(manifest_path)
     selected = [record for index, record in enumerate(records) if index % args.num_tasks == args.task_id]
+    if args.max_records > 0:
+        selected = selected[:args.max_records]
 
     print(f"Host: {os.uname().nodename}")
     print(f"Manifest: {manifest_path}")
@@ -195,6 +203,7 @@ def main() -> None:
     print(f"Task ID: {args.task_id}")
     print(f"Num tasks: {args.num_tasks}")
     print(f"Selected records: {len(selected)}")
+    print(f"Max records: {args.max_records if args.max_records > 0 else 'unlimited'}")
     print(f"Output: {output_path}")
 
     if not selected:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -45,13 +46,25 @@ def extract_node_outputs(execution_log_path: Path) -> tuple[str | None, list[dic
     return workflow_id, outputs
 
 
-def build_records(warehouse_dir: Path) -> list[dict[str, Any]]:
+def build_records(warehouse_dir: Path) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
     records: list[dict[str, Any]] = []
+    skipped_runs: list[dict[str, str]] = []
     global_index = 0
 
     for run_dir in discover_runs(warehouse_dir):
         execution_log_path = run_dir / "execution_logs.json"
-        workflow_id, node_outputs = extract_node_outputs(execution_log_path)
+        try:
+            workflow_id, node_outputs = extract_node_outputs(execution_log_path)
+        except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
+            skipped_runs.append(
+                {
+                    "run": run_dir.name,
+                    "execution_log_path": str(execution_log_path),
+                    "error": str(exc),
+                }
+            )
+            warnings.warn(f"Skipping invalid execution log {execution_log_path}: {exc}")
+            continue
 
         previous_output_text: str | None = None
         project_context: str | None = None
@@ -86,7 +99,7 @@ def build_records(warehouse_dir: Path) -> list[dict[str, Any]]:
             previous_output_text = node_output["texto"]
             global_index += 1
 
-    return records
+    return records, skipped_runs
 
 
 def parse_args() -> argparse.Namespace:
@@ -126,7 +139,7 @@ def main() -> None:
     (run_dir / "parts").mkdir(exist_ok=True)
     (run_dir / "logs").mkdir(exist_ok=True)
 
-    records = build_records(warehouse_dir)
+    records, skipped_runs = build_records(warehouse_dir)
 
     with manifest_path.open("w", encoding="utf-8") as f:
         for record in records:
@@ -136,11 +149,14 @@ def main() -> None:
         "warehouse_dir": str(warehouse_dir),
         "manifest_path": str(manifest_path),
         "records": len(records),
+        "skipped_runs": len(skipped_runs),
+        "skipped_run_details": skipped_runs,
     }
     metadata_path.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
 
     print(f"Manifest written: {manifest_path}")
     print(f"Records: {len(records)}")
+    print(f"Skipped invalid runs: {len(skipped_runs)}")
     print(f"Metadata written: {metadata_path}")
 
 
