@@ -79,6 +79,9 @@ WORKER_ARGS=(
   --temperature 0.0
   --batch-size 8
   --gpu-memory-utilization 0.85
+  --max-context-tokens 600
+  --max-previous-tokens 600
+  --max-output-field-tokens 2200
 )
 
 if [ -n "${DETECTION_MAX_RECORDS:-}" ]; then

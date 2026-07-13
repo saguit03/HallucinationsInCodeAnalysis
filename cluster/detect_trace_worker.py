@@ -12,6 +12,24 @@ from typing import Any
 from vllm import LLM, SamplingParams
 
 
+def encode_text(tokenizer: Any, text: str) -> list[int]:
+    try:
+        return tokenizer.encode(text, add_special_tokens=False)
+    except TypeError:
+        return tokenizer.encode(text)
+
+
+def truncate_text_tokens(tokenizer: Any, text: str | None, max_tokens: int) -> tuple[str | None, bool]:
+    if text is None or max_tokens <= 0:
+        return None, bool(text)
+
+    token_ids = encode_text(tokenizer, text)
+    if len(token_ids) <= max_tokens:
+        return text, False
+
+    return tokenizer.decode(token_ids[:max_tokens]), True
+
+
 def build_hallucination_prompt(
     output: str,
     previous_output: str | None = None,
@@ -164,6 +182,50 @@ def chunks(items: list[Any], size: int):
         yield items[start:start + size]
 
 
+def build_formatted_prompt(
+    tokenizer: Any,
+    record: dict[str, Any],
+    max_context_tokens: int,
+    max_previous_tokens: int,
+    max_output_tokens: int,
+) -> tuple[str, dict[str, Any]]:
+    project_context, context_truncated = truncate_text_tokens(
+        tokenizer,
+        record.get("project_context"),
+        max_context_tokens,
+    )
+    previous_output, previous_truncated = truncate_text_tokens(
+        tokenizer,
+        record.get("previous_output"),
+        max_previous_tokens,
+    )
+    current_output, output_truncated = truncate_text_tokens(
+        tokenizer,
+        record["output"],
+        max_output_tokens,
+    )
+
+    prompt = build_hallucination_prompt(
+        output=current_output or "",
+        previous_output=previous_output,
+        project_context=project_context,
+        node_id=record.get("node_id"),
+    )
+    messages = [{"role": "user", "content": prompt}]
+    formatted_prompt = tokenizer.apply_chat_template(
+        messages,
+        tokenize=False,
+        add_generation_prompt=True,
+    )
+    prompt_tokens = len(encode_text(tokenizer, formatted_prompt))
+    return formatted_prompt, {
+        "prompt_tokens": prompt_tokens,
+        "context_truncated": context_truncated,
+        "previous_output_truncated": previous_truncated,
+        "current_output_truncated": output_truncated,
+    }
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Distributed vLLM hallucination detector worker.")
     parser.add_argument("--model", required=True)
@@ -176,6 +238,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--temperature", type=float, default=0.0)
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument("--gpu-memory-utilization", type=float, default=0.85)
+    parser.add_argument("--max-context-tokens", type=int, default=600)
+    parser.add_argument("--max-previous-tokens", type=int, default=600)
+    parser.add_argument("--max-output-field-tokens", type=int, default=2200)
     parser.add_argument(
         "--max-records",
         type=int,
@@ -221,22 +286,26 @@ def main() -> None:
     sampling_params = SamplingParams(temperature=args.temperature, max_tokens=args.max_tokens)
 
     prompts: list[str] = []
+    prompt_infos: list[dict[str, Any]] = []
     for record in selected:
-        prompt = build_hallucination_prompt(
-            output=record["output"],
-            previous_output=record.get("previous_output"),
-            project_context=record.get("project_context"),
-            node_id=record.get("node_id"),
+        formatted_prompt, prompt_info = build_formatted_prompt(
+            tokenizer=tokenizer,
+            record=record,
+            max_context_tokens=args.max_context_tokens,
+            max_previous_tokens=args.max_previous_tokens,
+            max_output_tokens=args.max_output_field_tokens,
         )
-        messages = [{"role": "user", "content": prompt}]
-        prompts.append(
-            tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
-        )
+        prompts.append(formatted_prompt)
+        prompt_infos.append(prompt_info)
 
     with output_path.open("w", encoding="utf-8") as out_file:
-        for batch_prompts, batch_records in zip(chunks(prompts, args.batch_size), chunks(selected, args.batch_size)):
+        for batch_prompts, batch_records, batch_prompt_infos in zip(
+            chunks(prompts, args.batch_size),
+            chunks(selected, args.batch_size),
+            chunks(prompt_infos, args.batch_size),
+        ):
             outputs = llm.generate(batch_prompts, sampling_params)
-            for record, output in zip(batch_records, outputs):
+            for record, output, prompt_info in zip(batch_records, outputs, batch_prompt_infos):
                 raw_response = output.outputs[0].text
                 parsed = parse_qwen_response(raw_response)
                 result = {
@@ -244,6 +313,7 @@ def main() -> None:
                     "qwen": parsed,
                     "qwen_raw_response": raw_response,
                     "score": parsed.get("SCORE", "UNKNOWN"),
+                    "prompt_info": prompt_info,
                     "task_id": args.task_id,
                     "hostname": os.uname().nodename,
                     "model": args.model,
