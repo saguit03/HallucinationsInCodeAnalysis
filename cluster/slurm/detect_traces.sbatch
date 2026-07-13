@@ -10,6 +10,7 @@
 #SBATCH --time=02:00:00
 #SBATCH --array=0-14%9
 #SBATCH --exclude=node10
+#SBATCH --requeue
 #SBATCH --output=cluster/slurm_logs/%x_%A_%a.out
 #SBATCH --error=cluster/slurm_logs/%x_%A_%a.err
 

@@ -256,6 +256,7 @@ def main() -> None:
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     output_path = output_dir / f"part_{args.task_id}.jsonl"
+    tmp_output_path = output_dir / f"part_{args.task_id}.jsonl.tmp"
 
     records = load_jsonl(manifest_path)
     selected = [record for index, record in enumerate(records) if index % args.num_tasks == args.task_id]
@@ -272,7 +273,8 @@ def main() -> None:
     print(f"Output: {output_path}")
 
     if not selected:
-        output_path.write_text("", encoding="utf-8")
+        tmp_output_path.write_text("", encoding="utf-8")
+        tmp_output_path.replace(output_path)
         return
 
     llm = LLM(
@@ -298,7 +300,10 @@ def main() -> None:
         prompts.append(formatted_prompt)
         prompt_infos.append(prompt_info)
 
-    with output_path.open("w", encoding="utf-8") as out_file:
+    if tmp_output_path.exists():
+        tmp_output_path.unlink()
+
+    with tmp_output_path.open("w", encoding="utf-8") as out_file:
         for batch_prompts, batch_records, batch_prompt_infos in zip(
             chunks(prompts, args.batch_size),
             chunks(selected, args.batch_size),
@@ -320,6 +325,8 @@ def main() -> None:
                 }
                 out_file.write(json.dumps(result, ensure_ascii=False) + "\n")
                 out_file.flush()
+
+    tmp_output_path.replace(output_path)
 
 
 if __name__ == "__main__":
