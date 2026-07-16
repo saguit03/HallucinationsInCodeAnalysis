@@ -2,6 +2,34 @@
 
 Scripts para ejecutar en Slurm la generacion y clasificacion de trazas de ChatDev.
 
+## Preload del modelo tras reinicio de nodos
+
+El modelo se usa desde `/tmp/vllm_batch_nodo`, por lo que se pierde si un nodo se apaga o limpia `/tmp`.
+
+Comprobar estado:
+
+```bash
+python cluster/check_preloaded_model.py
+```
+
+Precargar en `node1` a `node9` usando Slurm:
+
+```bash
+python cluster/submit_preload_model.py --project-dir $PWD
+```
+
+Ver jobs:
+
+```bash
+squeue -u nodo
+```
+
+Ver logs:
+
+```bash
+ls -lh cluster/slurm_logs/preload-model_*.out cluster/slurm_logs/preload-model_*.err
+```
+
 ## Fase implementada: generacion distribuida con vLLM serve
 
 Flujo:
